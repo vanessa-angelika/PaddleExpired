@@ -27,6 +27,10 @@ class YoloDetector {
     if (_interpreter == null) return null;
 
     try {
+      // ⏱️ MULAI PENGHITUNGAN WAKTU
+      final stopwatch = Stopwatch()..start();
+      int waktuLap = 0;
+
       debugPrint("🤖 1. Membaca file gambar...");
       final bytes = await File(path).readAsBytes();
 
@@ -42,7 +46,6 @@ class YoloDetector {
       img.Image letterboxedImage = _letterboxImage(originalImage, yoloInputSize);
 
       debugPrint("🤖 5. Membuat Tensor Buffer (MENCEGAH SIGSEGV CRASH)...");
-      // Menggunakan ByteBuffer Datar untuk meringankan beban JNI C++
       var inputBuffer = Float32List(1 * yoloInputSize * yoloInputSize * 3);
       int pixelIndex = 0;
       for (int y = 0; y < yoloInputSize; y++) {
@@ -55,21 +58,27 @@ class YoloDetector {
       }
 
       debugPrint("🤖 6. Menyiapkan Output Buffer...");
-      var outputShape = _interpreter!.getOutputTensor(0).shape; // Contoh: [1, 5, 12096]
+      var outputShape = _interpreter!.getOutputTensor(0).shape;
       int outDim1 = outputShape[1];
       int outDim2 = outputShape[2];
       var outputBuffer = Float32List(outputShape[0] * outDim1 * outDim2);
 
+      // ⏱️ CATAT WAKTU PRA-PEMROSESAN
+      final waktuPraPemrosesan = stopwatch.elapsedMilliseconds - waktuLap;
+      waktuLap = stopwatch.elapsedMilliseconds;
+
       debugPrint("🤖 7. Menjalankan TFLite Model...");
-      // Menggunakan .buffer agar OS langsung membaca blok memori (Tanpa konversi List)
       _interpreter!.run(inputBuffer.buffer, outputBuffer.buffer);
+
+      // ⏱️ CATAT WAKTU INFERENSI (AI BEKERJA)
+      final waktuInferensi = stopwatch.elapsedMilliseconds - waktuLap;
+      waktuLap = stopwatch.elapsedMilliseconds;
 
       debugPrint("🤖 8. Membaca matriks hasil deteksi...");
       double maxConf = 0.0;
       int bestIdx = -1;
 
       for (int i = 0; i < outDim2; i++) {
-        // Ekstrak baris ke-4 (Confidence Score) secara matematis dari 1D Array
         int confIndex = (4 * outDim2) + i;
         double conf = outputBuffer[confIndex];
         if (conf > maxConf) {
@@ -80,9 +89,13 @@ class YoloDetector {
 
       if (bestIdx != -1 && maxConf > 0.3) {
         debugPrint("🤖 9. Objek ditemukan! Confidence: ${(maxConf * 100).toStringAsFixed(1)}%");
-        return await _cropAndProcess(path, originalImage, outputBuffer, bestIdx, yoloInputSize, outDim2);
+        return await _cropAndProcess(
+            path, originalImage, outputBuffer, bestIdx, yoloInputSize, outDim2,
+            stopwatch, waktuLap, waktuPraPemrosesan, waktuInferensi
+        );
       }
 
+      stopwatch.stop();
       debugPrint("🤖 9. AI tidak yakin (Confidence di bawah standar).");
       return null;
     } catch (e) {
@@ -92,11 +105,13 @@ class YoloDetector {
   }
 
   // Pemotongan gambar
-  Future<Map<String, dynamic>?> _cropAndProcess(String path, img.Image originalImage, Float32List outputBuffer, int bestIdx, int yoloInputSize, int outDim2) async {
+  Future<Map<String, dynamic>?> _cropAndProcess(
+      String path, img.Image originalImage, Float32List outputBuffer,
+      int bestIdx, int yoloInputSize, int outDim2,
+      Stopwatch stopwatch, int waktuLap, int waktuPraPemrosesan, int waktuInferensi) async {
     try {
       debugPrint("🤖 10. Memulai proses crop presisi...");
 
-      // Ambil titik koordinat dari Array 1D
       double xCenter = outputBuffer[(0 * outDim2) + bestIdx];
       double yCenter = outputBuffer[(1 * outDim2) + bestIdx];
       double boxWidth = outputBuffer[(2 * outDim2) + bestIdx];
@@ -161,7 +176,15 @@ class YoloDetector {
       final previewPath = '${Directory.systemTemp.path}/preview_box_$uniqueId.jpg';
       await File(previewPath).writeAsBytes(img.encodeJpg(luasCroppedImage));
 
+      // ⏱️ CATAT WAKTU PASCA-PEMROSESAN & CROP
+      final waktuPascaPemrosesan = stopwatch.elapsedMilliseconds - waktuLap;
+      stopwatch.stop();
+
+      final totalWaktu = waktuPraPemrosesan + waktuInferensi + waktuPascaPemrosesan;
+
+      debugPrint("📊 WAKTU YOLO -> Pra: ${waktuPraPemrosesan}ms | Inferensi: ${waktuInferensi}ms | Crop: ${waktuPascaPemrosesan}ms | Total: ${totalWaktu}ms");
       debugPrint("🤖 12. Selesai! Melempar data ke layar UI.");
+
       return {
         'imagePath': path,
         'croppedImagePath': finalOcrPath,
@@ -174,6 +197,11 @@ class YoloDetector {
         'boxWidth': finalW.toDouble(),
         'boxHeight': finalH.toDouble(),
         'confidence': confidence,
+        // --- DATA WAKTU UNTUK JURNAL ---
+        'waktuPraPemrosesan': waktuPraPemrosesan,
+        'waktuInferensi': waktuInferensi,
+        'waktuCrop': waktuPascaPemrosesan,
+        'waktuTotalYolo': totalWaktu,
       };
     } catch (e) {
       debugPrint("🤖 Error saat proses crop di YoloDetector: $e");

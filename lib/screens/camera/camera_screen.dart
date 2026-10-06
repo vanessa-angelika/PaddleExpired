@@ -103,6 +103,11 @@ class _CameraScreenState extends State<CameraScreen> {
                 boxWidth: detectionResult['boxWidth'],
                 boxHeight: detectionResult['boxHeight'],
                 confidence: detectionResult['confidence'],
+                // --- PENAMBAHAN LEMPARAN DATA WAKTU UNTUK JURNAL ---
+                waktuPraYolo: detectionResult['waktuPraPemrosesan'] ?? 0,
+                waktuInferensiYolo: detectionResult['waktuInferensi'] ?? 0,
+                waktuCropYolo: detectionResult['waktuCrop'] ?? 0,
+                waktuTotalYolo: detectionResult['waktuTotalYolo'] ?? 0,
               ),
             ),
           );
